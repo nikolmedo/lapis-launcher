@@ -12,8 +12,6 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import __version__
-
 REPO = "nikolmedo/lapis-launcher"
 ROOT = Path(__file__).resolve().parent.parent
 EVERY = 24 * 3600.0
@@ -64,6 +62,22 @@ def _git(*args, check=True):
     if check and result.returncode:
         raise RuntimeError(f"git {args[0]}: {result.stderr.strip()}")
     return result
+
+
+def installed():
+    """The newest version tag in this clone's history. No file holds the number."""
+    try:
+        if (ROOT / ".git").exists():
+            tags = _git("tag", "--merged", "HEAD", "--list", "v*").stdout.split()
+            versions = [parse(t) for t in tags if re.fullmatch(r"v\d+\.\d+\.\d+", t, re.ASCII)]
+            if versions:
+                return ".".join(map(str, max(versions)))
+    except _ERRORS as e:
+        print("version:", e, flush=True)
+    return "0.0.0"
+
+
+__version__ = installed()  # read once: the clone may move on while this process runs
 
 
 def _tag(version):

@@ -71,12 +71,14 @@ and knows nothing about time.
 
 ## Releasing
 
-1. Set `__version__` in `lapis_launcher/__init__.py` (`X.Y.Z`), commit it and push `main`.
-2. `git tag vX.Y.Z && git push origin vX.Y.Z`
+With `main` pushed and its tests green: `git tag vX.Y.Z && git push origin vX.Y.Z`
 
-The workflow runs the tests, checks that the tag matches `__version__` and is on `main`, and
-publishes the release. Every launcher will offer it, so never move a published tag or rewrite
-`main`. Updates do not touch the user's copy of `lapis-launcher.service`.
+The tag is the version; no file holds it. A launcher reads the newest `vX.Y.Z` tag in its own
+history (`updates.installed()`). The workflow runs the tests, checks that the tag is the newest
+version and is on `main`, and publishes the release. A release created on GitHub's website works
+too, but is public before those checks end. Every launcher will offer it, so never move a published tag or rewrite
+`main`. Keep `__version__` readable in `lapis_launcher/__main__.py`: the installed version checks
+it there before accepting a new one. Updates do not touch the user's copy of `lapis-launcher.service`.
 
 Off the device, `tests/__init__.py` provides blank system icons. Add there any new icon name
 that the tests load.

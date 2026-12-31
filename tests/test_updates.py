@@ -1,6 +1,7 @@
 import contextlib
 import io
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -53,17 +54,21 @@ class Clone(unittest.TestCase):
             patch.start()
             self.addCleanup(patch.stop)
 
-    def commit(self, version, main="from . import __version__\n"):
+    def commit(self, version, main="from .updates import __version__\n"):
         package = self.origin / "lapis_launcher"
         package.mkdir(exist_ok=True)
-        (package / "__init__.py").write_text(f'__version__ = "{version}"\n')
-        (package / "__main__.py").write_text(main)
+        (package / "__init__.py").touch()
+        (package / "updates.py").write_text(Path(updates.__file__).read_text())
+        (package / "__main__.py").write_text(f"# {version}\n{main}")
         git(self.origin, "add", ".")
         git(self.origin, "commit", "-q", "-m", version)
         git(self.origin, "tag", f"v{version}")
 
     def installed(self):
-        return (self.clone / "lapis_launcher/__init__.py").read_text().split('"')[1]
+        """What a launcher started from the clone says it is."""
+        return subprocess.run(
+            [sys.executable, "-Bc", "from lapis_launcher.updates import __version__ as v; print(v)"],
+            cwd=self.clone, check=True, capture_output=True, text=True).stdout.strip()
 
     def test_download_waits_for_install(self):
         self.commit("1.1.0")
@@ -97,6 +102,13 @@ class Clone(unittest.TestCase):
         git(self.clone, "switch", "-qc", "feature")
         with self.assertRaises(updates.Blocked):
             updates.download("1.1.0")
+
+    def test_version_is_the_highest_release_in_the_history(self):
+        for tag in ("v1.10.0", "v1.9.0", "v2.0.0-rc1", "vacation"):
+            git(self.clone, "tag", tag)
+        self.assertEqual(updates.installed(), "1.10.0")
+        with mock.patch.object(updates, "ROOT", self.clone / "lapis_launcher"):
+            self.assertEqual(updates.installed(), "0.0.0")
 
     def test_not_a_clone(self):
         with mock.patch.object(updates, "ROOT", self.clone / "lapis_launcher"), \

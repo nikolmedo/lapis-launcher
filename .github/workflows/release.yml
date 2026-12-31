@@ -1,6 +1,7 @@
 name: Release
 
-# Publishes a release for each version tag. Launchers find it and offer the update.
+# The tag is the version. Pushing one publishes a release; creating the release on GitHub also
+# works, and then this only checks it. Launchers find it and offer the update.
 on:
   push:
     tags: ["v*"]
@@ -23,9 +24,9 @@ jobs:
           fetch-depth: 0
       - name: Check that launchers can install this tag
         run: |
-          version=$(python3 -c "import lapis_launcher; print(lapis_launcher.__version__)")
-          if ! [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && $GITHUB_REF_NAME == "v$version" ]]; then
-            echo "::error::The tag is $GITHUB_REF_NAME but __version__ is $version"
+          version=$(python3 -c "from lapis_launcher.updates import __version__; print(__version__)")
+          if [[ $GITHUB_REF_NAME != "v$version" ]]; then
+            echo "::error::$GITHUB_REF_NAME is not vX.Y.Z or not the newest version (found $version)"
             exit 1
           fi
           if ! git merge-base --is-ancestor HEAD origin/main; then
@@ -35,4 +36,7 @@ jobs:
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes --title "$GITHUB_REF_NAME"
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" ||
+            gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes --title "$GITHUB_REF_NAME"

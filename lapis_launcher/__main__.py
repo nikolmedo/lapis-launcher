@@ -8,9 +8,10 @@ from concurrent.futures import ThreadPoolExecutor
 
 from gi.repository import GLib
 
-from . import __version__, apps, fx, icons, system, ui, updates
+from . import apps, fx, icons, system, ui, updates
 from .draw import write_png
 from .fx import Tween
+from .updates import __version__  # older versions read it here before updating to this one
 from .window import HOME, Window
 
 REFRESH = 3.0       # seconds between readings on display
