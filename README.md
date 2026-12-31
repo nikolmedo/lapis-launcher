@@ -12,6 +12,7 @@ programs that are already open. To start one you need a terminal. Lapis Launcher
 that on the device itself:
 
 - **Made to move.** Cards glide, grow and open into your app, drawn for the 1-bit display.
+- **Three looks.** Show your apps as cards, a grid or a list.
 - **Ready at boot.** It starts with the Lapis and comes back whenever an app ends.
 - **Your apps, with name and icon.** Use the system's icons, a PNG, or pixel art in a
   text file.
@@ -29,6 +30,10 @@ that on the device itself:
 | Your apps | Every service | Asks before closing |
 |---|---|---|
 | ![App cards with icons](docs/cards.png) | ![List of services](docs/services.png) | ![Close confirmation](docs/confirm.png) |
+
+| Grid theme | List theme |
+|---|---|
+| ![Apps in a grid](docs/grid.png) | ![Apps in a list](docs/list.png) |
 
 | Settings | Asks before updating |
 |---|---|
@@ -53,13 +58,27 @@ systemctl --user enable --now lapis-launcher
 To start at boot without anyone logging in, the user needs lingering:
 `loginctl enable-linger`.
 
+## Themes
+
+Swipe up, or open the Settings card, and press A on **Theme** to change how your apps are shown.
+The choice is kept in `~/.config/lapis-launcher/settings.json`.
+
+| Theme | Shows | Swipes |
+|---|---|---|
+| Cards | One large app at a time | Left and right move, up opens settings, down opens services |
+| Grid | Ten apps, with the name of the selected one | All four move |
+| List | Five apps, with their names | Up and down move |
+
+In the grid and the list, Services and Settings are at the end. Both wrap around, so in the list
+one swipe up from the first app gets there.
+
 ## Updates
 
 The launcher looks for a new [release](https://github.com/nikolmedo/lapis-launcher/releases)
 when it starts and once a day after that. It downloads it in the background and asks to
 restart. Press A to restart into the new version, or B to be asked again the next day.
 
-To check at any time, swipe up to open Settings and press A on **Software update**.
+To check at any time, open Settings and press A on **Software update**.
 
 If you changed the launcher's code or are on another branch, it never touches your work: Settings
 shows `use git pull` instead. A version that cannot start is undone.
@@ -105,15 +124,16 @@ ln -s ~/git/LapisLauncher/examples/hello/hello.toml ~/.config/lapis-launcher/app
 
 ## Controls
 
-| Input | Apps | Services | Settings |
+| Input | Apps (Cards theme) | Services | Settings |
 |---|---|---|---|
 | Swipe left or right | Previous or next app | Left: back | Left: back |
 | Swipe up or down | Up: settings. Down: all services | Move | Move |
-| A | Open the app, or go to it | | Check for updates, or update |
+| A | Open the app, or go to it | | Change the selected setting |
 | Fingerprint button | Close | Close | |
 | B | System app switcher | Back | Back |
 
-Moving bars mark a running app. With five or more cards the row is endless. To return from an app, press B and pick the launcher. If
+Moving bars mark a running app. With five or more cards the row is endless. The other
+[themes](#themes) move differently. To return from an app, press B and pick the launcher. If
 the app uses B itself, press it twice.
 
 ## Good to know

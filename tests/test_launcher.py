@@ -1,3 +1,6 @@
+import contextlib
+import io
+import itertools
 import tempfile
 import unittest
 from pathlib import Path
@@ -5,6 +8,7 @@ from unittest import mock
 
 from lapis_launcher import apps, icons, system, ui
 from lapis_launcher.__main__ import Launcher, Watcher
+from lapis_launcher.settings import Settings
 from lapis_launcher.window import HOME
 
 
@@ -123,6 +127,24 @@ class Watching(unittest.TestCase):
         self.assertFalse(w.update(61, "window", "/b", {"/b"}))
 
 
+class Choices(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = Path(folder.name) / "new" / "settings.json"
+
+    def test_theme_is_remembered(self):
+        Settings(self.path).next_theme()
+        self.assertEqual(Settings(self.path).theme, "grid")
+
+    def test_a_bad_file_falls_back(self):
+        self.path.parent.mkdir()
+        for text in ("{", "[]", "3", '{"theme": "nope"}', '{"theme": []}'):
+            self.path.write_text(text)
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(Settings(self.path).theme, "cards")
+
+
 class Navigation(unittest.TestCase):
     def setUp(self):
         self.now = 100.0
@@ -173,6 +195,36 @@ class Navigation(unittest.TestCase):
         self.press("b")
         self.assertIsNone(self.launcher.service)
 
+    def use(self, theme):
+        self.press("up")
+        while self.launcher.settings.theme != theme:
+            self.press("a")
+        self.press("b")
+
+    def test_grid_moves_in_both_directions(self):
+        self.use("grid")  # 5 apps, then Services and Settings on a second row
+        for name, selected in (("right", 1), ("down", 6), ("down", 1), ("left", 0), ("left", 6),
+                               ("up", 1), ("right", 2), ("right", 3), ("down", 6)):
+            self.press(name)
+            self.assertEqual(self.launcher.selected, selected, name)
+        self.press("a")
+        self.assertEqual(self.launcher.setting, 0)
+
+    def test_list_is_endless(self):
+        self.use("list")
+        self.press("up")
+        self.assertEqual(self.launcher.selected, 6)
+        self.press("down", "down", "left", "right")
+        self.assertEqual(self.launcher.selected, 1)
+
+    def test_opens_the_selected_app_in_every_theme(self):
+        for theme in ui.THEMES:
+            self.launcher.settings.theme, self.launcher.selected = theme, 2
+            self.launcher.opening = None
+            with mock.patch.object(system, "open_item", return_value="failed") as opened:
+                self.press("a")
+            self.assertEqual(opened.call_args[0][0].key, "app2")
+
     def test_opening_returns_to_the_cards_if_nothing_comes_up(self):
         with mock.patch.object(system, "open_item", return_value="opened") as opened:
             self.press("a", "a")
@@ -197,8 +249,10 @@ class Navigation(unittest.TestCase):
                 self.now += 0.05
                 self.assertEqual(len(self.launcher.frame()), 12000)
         with mock.patch.object(system, "open_item", return_value="opened"):
-            for count in (0, 1, 5, 30):
+            for count, theme in itertools.product((0, 1, 5, 30), ui.THEMES):
+                self.launcher.settings.theme = theme
                 self.fill(count)
+                self.launcher._settle()
                 self.launcher.arrive()
                 for name in ("right", "left", "left", "button", "b", "down", "down", "button",
                              "b", "b", "up", "down", "b", "right", "a"):

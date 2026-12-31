@@ -11,6 +11,7 @@ from gi.repository import GLib
 from . import apps, fx, icons, system, ui, updates
 from .draw import write_png
 from .fx import Tween
+from .settings import PATH, Settings
 from .updates import __version__  # older versions read it here before updating to this one
 from .window import HOME, Window
 
@@ -59,8 +60,9 @@ class Watcher:
 class Launcher:
     """State, input and motion. `frame()` draws the current moment."""
 
-    def __init__(self, call, clock=time.monotonic):
+    def __init__(self, call, clock=time.monotonic, settings=None):
         self._call, self._clock = call, clock
+        self.settings = settings or Settings()
         self.items, self.services = [], []
         self.selected = 0
         self.service = None  # selected row while the service list is open
@@ -81,8 +83,10 @@ class Launcher:
         self._position, self._bar, self._scroll = Tween(), Tween(), Tween()
         self._page, self._sheet, self._toast = Tween(), Tween(), Tween()
         self._zoom, self._arrive = Tween(), Tween(1.0)
+        # The highlight and the scroll of the grid and the list.
+        self._line, self._column, self._shelf = Tween(), Tween(), Tween()
         self._tweens = (self._position, self._bar, self._scroll, self._page, self._sheet,
-                        self._toast, self._zoom, self._arrive)
+                        self._toast, self._zoom, self._arrive, self._line, self._column, self._shelf)
         self._sheet_text, self._shown_message = ("", "", ""), ""
         self._shows_settings = False  # which page `_page` brings in
 
@@ -132,7 +136,7 @@ class Launcher:
         else:
             self.selected = keys.index(key) if key in keys else min(self.selected, len(keys))
         if len(items) != count or self.selected != before:
-            self._position.jump(self.selected)
+            self._settle()
         if self.service is not None:
             units = [s.unit for s in services]
             self.service = units.index(unit) if unit in units \
@@ -164,8 +168,8 @@ class Launcher:
 
     def _setting_rows(self):
         checked = self.updates.checked
-        return ui.update_rows(self._update, self.updates.current,
-                              checked and time.strftime("%b %-d, %H:%M", time.localtime(checked)))
+        return ui.setting_rows(self.settings.theme, self._update, self.updates.current,
+                               checked and time.strftime("%b %-d, %H:%M", time.localtime(checked)))
 
     # Motion
 
@@ -198,6 +202,20 @@ class Launcher:
         if self.opening and not self._zoom.target and not self._zoom.moving(now):
             self.opening = None
             self._cache.clear()
+
+    def _settle(self):
+        """Put the apps where the selection is, without motion."""
+        self._position.jump(self.selected)
+        for tween, target in self._focus():
+            tween.jump(target)
+
+    def _focus(self):
+        """Where the highlight and the scroll of the grid and the list belong."""
+        _, columns, shown = ui.THEMES[self.settings.theme]
+        line, column = divmod(self.selected, columns)
+        lines = -(-(len(self.items) + len(self._cards)) // columns)
+        return ((self._line, line), (self._column, column),
+                (self._shelf, max(0, min(line - shown // 2, lines - shown))))
 
     def _scroll_target(self):
         return max(0, min(self.service - ui.LIST_ROWS // 2, len(self.services) - ui.LIST_ROWS))
@@ -255,7 +273,9 @@ class Launcher:
     def _handle_cards(self, name):
         now = self._clock()
         item = self.items[self.selected] if self.selected < len(self.items) else None
-        if name in ("left", "right"):
+        if self.settings.theme != "cards" and name in ("up", "down", "left", "right"):
+            self._move(name)
+        elif name in ("left", "right"):
             total = len(self.items) + len(self._cards)
             target = round(self._position.target) + (1 if name == "right" else -1)
             if total >= ui.LOOP or 0 <= target < total:
@@ -280,6 +300,21 @@ class Launcher:
             self._say(system.open_item(item))
         elif name == "button" and item and item.state in ("running", "starting"):
             self._ask(item, ui.close_question(item.name))
+
+    def _move(self, name):
+        """Swipes in the grid and the list. Both are endless."""
+        columns = ui.THEMES[self.settings.theme][1]
+        total = len(self.items) + len(self._cards)
+        if columns == 1 and name in ("left", "right"):
+            return
+        if columns == 1 or name in ("left", "right"):
+            self.selected = (self.selected + (1 if name in ("right", "down") else -1)) % total
+        else:
+            line, column = divmod(self.selected, columns)
+            line = (line + (1 if name == "down" else -1)) % -(-total // columns)
+            self.selected = min(line * columns + column, total - 1)  # the last row may be short
+        for tween, target in self._focus():
+            tween.to(target, self._clock(), 0.2)
 
     def _handle_services(self, name):
         now = self._clock()
@@ -308,6 +343,9 @@ class Launcher:
             self.setting = max(0, min(self.setting + step, len(self._setting_rows()) - 1))
             self._bar.to(self.setting, now, 0.18)
         elif name == "a" and self.setting == 0:
+            self.settings.next_theme()
+            self._settle()
+        elif name == "a" and self.setting == 1:
             self.poll_updates(visible=False)  # act on what is on the screen now
             if self._update.status == "ready":
                 self._ask_update()
@@ -336,14 +374,19 @@ class Launcher:
 
     def _draw(self, now, phase):
         page, toast = self._page.at(now), self._toast.at(now)
+        theme = self.settings.theme
+        place = self._line.at(now), self._column.at(now), self._shelf.at(now)
         c = other = None
         if page < 1:
-            c = ui.carousel(self.items, self._cards, self._position.at(now), self.selected,
-                            phase, self._arrive.at(now), 1 - toast)
+            rest = self.selected, phase, self._arrive.at(now), 1 - toast
+            if theme == "cards":
+                c = ui.carousel(self.items, self._cards, self._position.at(now), *rest)
+            else:
+                draw = ui.grid if theme == "grid" else ui.app_list
+                c = draw(self.items, self._cards, *place, *rest)
         if page > 0 and self._shows_settings:
-            action = None if self.setting else "Update" if self._update.status == "ready" else "Check"
             other = ui.settings(self._setting_rows(), self._bar.at(now), self.setting or 0,
-                                action, 1 - toast)
+                                1 - toast)
         elif page > 0:
             other = ui.services(self.services, self._bar.at(now), self._scroll.at(now),
                                 self.service or 0, 1 - toast)
@@ -356,13 +399,14 @@ class Launcher:
         if self._sheet.at(now) > 0:
             ui.sheet(c, *self._sheet_text, self._sheet.at(now))
         if self.opening:
-            ui.opening(c, self.opening.name, self.opening.icon, self._zoom.at(now), phase)
+            ui.opening(c, self.opening.name, self.opening.icon, ui.spot(theme, *place),
+                       self._zoom.at(now), phase)
         return c.to_wire(dark=True)
 
 
 def run():
     window = Window("Launcher", "startOver")
-    launcher = Launcher(window.call)
+    launcher = Launcher(window.call, settings=Settings(PATH))
     with open("/proc/uptime") as f:
         booting = float(f.read().split()[0]) < 180
     watcher = Watcher(time.monotonic() + BOOT_GRACE if booting else 0.0)
@@ -414,7 +458,7 @@ def main():
             print(f"error  {error}")
         return 1 if errors else 0
     if args.snapshot:
-        launcher = Launcher(Window("Launcher", "startOver").call)
+        launcher = Launcher(Window("Launcher", "startOver").call, settings=Settings(PATH))
         launcher.refresh(wait=True)
         write_png(args.snapshot, launcher.frame(), scale=2)
         return 0

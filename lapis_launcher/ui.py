@@ -7,14 +7,18 @@ from dataclasses import dataclass
 from math import floor
 
 from . import fx
-from .draw import WIDTH, Canvas, Font
+from .draw import HEIGHT, WIDTH, Canvas, Font
 
 LOOP = 5            # with this many cards the carousel is endless
 LIST_ROWS = 7
 PHASES = 8          # frames in the looping details
+# Ways to show the apps: name on screen, columns, and rows in view. Cards is a carousel.
+THEMES = {"cards": ("Cards", 1, 1), "grid": ("Grid", 5, 2), "list": ("List", 1, 5)}
 
 _CARD_Y, _BIG, _SMALL = 97, 132, 84
 _LIST_Y, _ROW_H = 30, 23
+_TILE, _TILE_X, _TILE_Y, _TILE_STEP_X, _TILE_STEP_Y = 68, 14, 28, 76, 70
+_APP_Y, _APP_H = 30, 32
 _FOOT_Y = 196       # the system toolbar starts at 215
 
 _small = Font("LiberationSans-Bold.ttf", 12)
@@ -67,13 +71,15 @@ _LOCK = """
 _BARS = ((4, 9, 6), (7, 12, 4), (10, 8, 3), (12, 5, 6), (9, 3, 10), (6, 5, 12), (3, 8, 9), (3, 11, 6))
 
 
-def update_rows(state, current, checked):
-    """The settings as (name, value). The first one is the only one that A acts on."""
+def setting_rows(theme, state, current, checked):
+    """The settings as (name, value, what A does, if anything)."""
     value = {"idle": "Check now", "checking": "Checking…", "current": "Up to date",
              "ready": f"{state.version} available", "blocked": f"{state.version}, use git pull",
              "failed": "Could not check", "install_failed": "Update failed"}
-    return [("Software update", value.get(state.status, "Updating…")),
-            ("Installed version", current), ("Last check", checked or "Never")]
+    return [("Theme", THEMES[theme][0], "Change"),
+            ("Software update", value.get(state.status, "Updating…"),
+             "Update" if state.status == "ready" else "Check"),
+            ("Installed version", current, None), ("Last check", checked or "Never", None)]
 
 
 def update_question(version):
@@ -182,6 +188,76 @@ def _card(c, item, offset, phase, arrive):
         _badge(c, left + size - 12, top + 7 + round(4 * focus), item.state, phase, light)
 
 
+def _scrollbar(c, y, track, scroll, shown, count):
+    if count > shown:
+        fx.plate(c, 392, y + round(track * scroll / count), 3, track * shown // count, 1)
+
+
+def grid(items, cards, line, column, scroll, selected, phase=0, arrive=1.0, footer=1.0):
+    """`line`, `column` and `scroll` place the highlight and the page, fractional in motion."""
+    c = Canvas()
+    entries = [*items, *cards]
+    _, columns, shown = THEMES["grid"]
+    first = max(0, floor(scroll)) * columns
+    for n in range(first, min(len(entries), first + (shown + 1) * columns)):
+        item = entries[n]
+        x = _TILE_X + n % columns * _TILE_STEP_X
+        # Tiles rise into place, each row a little behind the one above.
+        y = _TILE_Y + round((n // columns - scroll) * (_TILE_STEP_Y + 50 * (1 - arrive))
+                            + 30 * (1 - arrive))
+        fx.icon(c, x + _TILE // 2, y + _TILE // 2 + 6, item.icon, 40)
+        if not isinstance(item, Card):
+            _badge(c, x + _TILE - 7, y + 5, item.state, phase, False)
+    x, y, *_ = spot("grid", line, column, scroll)
+    fx.invert(c, x, y, _TILE, _TILE, 14)
+    bottom = _TILE_Y + shown * _TILE_STEP_Y
+    c.rect(0, 0, WIDTH, _TILE_Y - 1, ink=False)
+    c.rect(0, bottom, WIDTH, HEIGHT - bottom, ink=False)
+    _header(c, "Lapis", f"{sum(i.state == 'running' for i in items)} running")
+    _scrollbar(c, _TILE_Y, shown * _TILE_STEP_Y, scroll, shown, -(-len(entries) // columns))
+    label = _name.fit(entries[selected].name, 380)
+    c.text(200 - _name.width(label) // 2, 187, label, _name)
+    if footer:
+        _chips(c, None, _FOOT_Y + round(40 * (1 - footer)), hints_for(entries[selected]))
+    return c
+
+
+def app_list(items, cards, line, column, scroll, selected, phase=0, arrive=1.0, footer=1.0):
+    c = Canvas()
+    entries = [*items, *cards]
+    shown = THEMES["list"][2]
+    first = max(0, floor(scroll))
+    for n in range(first, min(len(entries), first + shown + 1)):
+        item = entries[n]
+        y = _APP_Y + round((n - scroll) * (_APP_H + 24 * (1 - arrive)) + 24 * (1 - arrive))
+        fx.icon(c, 32, y + _APP_H // 2, item.icon, 24)
+        c.text(56, y + 22, _row.fit(item.name, 290), _row)
+        if not isinstance(item, Card):
+            _badge(c, 376, y + 10, item.state, phase, False)
+    x, y, width, height, *_ = spot("list", line, column, scroll)
+    fx.invert(c, x, y, width, height, 8)
+    bottom = _APP_Y + shown * _APP_H
+    c.rect(0, 0, WIDTH, _APP_Y, ink=False)
+    c.rect(0, bottom, WIDTH, HEIGHT - bottom, ink=False)
+    _header(c, "Lapis", f"{sum(i.state == 'running' for i in items)} running")
+    _scrollbar(c, _APP_Y, shown * _APP_H, scroll, shown, len(entries))
+    if footer:
+        _chips(c, None, _FOOT_Y + round(40 * (1 - footer)), hints_for(entries[selected]))
+    return c
+
+
+def spot(theme, line, column, scroll):
+    """Where the selected app is: x, y, width, height, then its icon's center and size."""
+    if theme == "grid":
+        x = _TILE_X + round(column * _TILE_STEP_X)
+        y = _TILE_Y + round((line - scroll) * _TILE_STEP_Y)
+        return x, y, _TILE, _TILE, x + _TILE // 2, y + _TILE // 2 + 6, 40
+    if theme == "list":
+        y = _APP_Y + round((line - scroll) * _APP_H)
+        return 6, y, 380, _APP_H, 32, y + _APP_H // 2, 24
+    return 200 - _BIG // 2, _CARD_Y - _BIG // 2, _BIG, _BIG, 200, _CARD_Y + 4, 84
+
+
 def services(rows, bar, scroll, selected, footer=1.0):
     """`bar` and `scroll` are row numbers, fractional while they move."""
     c = Canvas()
@@ -197,10 +273,7 @@ def services(rows, bar, scroll, selected, footer=1.0):
     c.rect(0, 0, WIDTH, _LIST_Y, ink=False)
     c.rect(0, _LIST_Y + LIST_ROWS * _ROW_H, WIDTH, 60, ink=False)
     _header(c, "Services", f"{len(rows)} running")
-    if len(rows) > LIST_ROWS:
-        track = LIST_ROWS * _ROW_H
-        size = track * LIST_ROWS // len(rows)
-        fx.plate(c, 392, _LIST_Y + round(track * scroll / len(rows)), 3, size, 1)
+    _scrollbar(c, _LIST_Y, LIST_ROWS * _ROW_H, scroll, LIST_ROWS, len(rows))
     if footer:
         can_close = rows and rows[selected].closable
         _chips(c, None, _FOOT_Y + round(40 * (1 - footer)),
@@ -217,8 +290,8 @@ def _key_hint(c, x, y, key, label):
     c.text(x + width + 7, y + 15, label, _hint)
 
 
-def settings(rows, bar, selected, action, footer=1.0):
-    """`bar` is a row number, fractional while it moves. `action` is what A does, if anything."""
+def settings(rows, bar, selected, footer=1.0):
+    """`bar` is a row number, fractional while it moves."""
     c = Canvas()
     for n, knob in enumerate((7, 14, 9)):
         y = 20 + n * 8
@@ -227,14 +300,14 @@ def settings(rows, bar, selected, action, footer=1.0):
     c.text(44, 37, SETTINGS_NAME, _title)
     c.text(382, 34, f"{selected + 1} / {len(rows)}", _hint, right=True)
     c.rect(16, 47, 368, 1)
-    for n, (name, value) in enumerate(rows):
+    for n, (name, value, _) in enumerate(rows):
         c.text(22, 71 + n * 32, name, _row)
         c.text(375, 71 + n * 32, _row.fit(value, 200), _row, right=True)
     fx.invert(c, 10, 51 + round(bar * 32), 380, 29, 8)
     c.rect(16, 179, 368, 1)
     if footer:
         y = 188 + round(50 * (1 - footer))
-        if action:
+        if action := rows[selected][2]:
             _key_hint(c, 16, y, "A", action)
         c.text(200 - _hint.width("↑ ↓ Select") // 2, y + 15, "↑ ↓ Select", _hint)
         _key_hint(c, 384 - 28 - _hint.width("Back"), y, "B", "Back")
@@ -263,12 +336,13 @@ def sheet(c, question, yes, no, amount):
     c.text(273 - _small.width(no) // 2, y + 86, no, _small)
 
 
-def opening(c, name, picture, amount, phase):
-    """The card in focus grows until it fills the screen."""
-    width = _BIG + round((WIDTH + 40 - _BIG) * amount)
-    height = _BIG + round((280 - _BIG) * amount)
-    fx.plate(c, 200 - width // 2, _CARD_Y - height // 2 + round(20 * amount), width, height, 18)
-    fx.icon(c, 200, _CARD_Y + 4 - round(6 * amount), picture, 84 + round(12 * amount), ink=False)
+def opening(c, name, picture, origin, amount, phase):
+    """The app in focus grows from `origin`, its `spot()`, until it fills the screen."""
+    full = (-20, -23, WIDTH + 40, 280, 200, _CARD_Y - 2, 96)
+    x, y, width, height, icon_x, icon_y, size = (
+        a + round((b - a) * amount) for a, b in zip(origin, full))
+    fx.plate(c, x, y, width, height, 18)
+    fx.icon(c, icon_x, icon_y, picture, size, ink=False)
     if amount > 0.8:
         label = _name.fit(name, 380)
         c.text(200 - _name.width(label) // 2, 172, label, _name, ink=False)

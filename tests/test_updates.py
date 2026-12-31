@@ -191,7 +191,7 @@ class Asking(unittest.TestCase):
         self.assertIsNotNone(self.launcher.asking)
 
     def test_settings_check_and_update(self):
-        self.press("up", "a")
+        self.press("up", "down", "a")
         self.updater.check.assert_called_once()
         self.press("down", "a")
         self.updater.check.assert_called_once()  # the other rows only inform

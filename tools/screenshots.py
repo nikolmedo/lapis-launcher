@@ -118,6 +118,16 @@ def main():
     demo.play("left", 0.8)
     write_apng(DOCS / "demo.png", demo.frames)
     demo.play("up", 0.8)
+    for theme in ("grid", "list"):
+        demo.play("a", 0.1)
+        demo.launcher.selected = 0
+        demo.launcher._settle()
+        demo.play("b", 0.8)
+        demo.save(theme)
+        demo.launcher.selected = len(demo.launcher.items) + 1  # the Settings card
+        demo.play("a", 0.8)
+    demo.play("a", 0.1)
+    demo.play("down", 0.5)
     demo.launcher.updates.checked = time.mktime((2026, 1, 1, 12, 0, 0, 0, 0, -1))
     demo.launcher.updates.state = updates.State("ready", "1.1.0")
     demo.launcher.poll_updates(visible=False)

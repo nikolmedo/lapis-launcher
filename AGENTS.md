@@ -27,6 +27,7 @@ There is no build step, linter or package to install.
 | `lapis_launcher/apps.py` | Reads and validates manifests |
 | `lapis_launcher/system.py` | Services and windows: list, open, switch, close |
 | `lapis_launcher/updates.py` | Finds, downloads and installs releases (`Updater`) |
+| `lapis_launcher/settings.py` | The user's saved choices (`Settings`) |
 | `lapis_launcher/ui.py` | Screen layout and all on-screen text |
 | `lapis_launcher/fx.py` | Easing (`Tween`), dithered shapes, slides, scaled icons |
 | `lapis_launcher/icons.py` | Loads and smooths system, PNG and text icons |
@@ -66,6 +67,10 @@ and knows nothing about time.
 
 - An update is installed only after the user accepts, and never over local changes, local
   commits or another branch. A release that does not start is undone.
+- `Launcher` without `settings` keeps them in memory, so tests and screenshots never touch the
+  user's file.
+- Every theme in `ui.THEMES` reaches all apps, Services and Settings, and has a `spot()` for the
+  opening animation to grow from.
 - `Updater` works in its own thread and only publishes `state`. A hidden launcher keeps
   checking but asks once it is back on display.
 
