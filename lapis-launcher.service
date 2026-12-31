@@ -1,0 +1,14 @@
+[Unit]
+Description=App launcher for the Lapis One display
+StartLimitIntervalSec=0
+
+[Service]
+WorkingDirectory=%h/git/LapisLauncher
+ExecStart=/usr/bin/python3 -u -m lapis_launcher
+# always: closing it from the system switcher must not lose the launcher until a reboot
+Restart=always
+RestartSec=2
+MemoryMax=200M
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,5 @@
+name = "Hello"
+icon = "icon.txt"
+command = ["/usr/bin/python3", "-u", "-m", "examples.hello.app"]
+cwd = "~/git/LapisLauncher"
+raise = "signal"
