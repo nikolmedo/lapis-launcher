@@ -121,6 +121,10 @@ journalctl --user -u lapis-launcher -f    # follow the log
 [AGENTS.md](AGENTS.md) explains the architecture and the project's rules, for people and
 coding agents alike.
 
+## License
+
+[MIT](LICENSE)
+
 ---
 
 This is a community project. It is not affiliated with or endorsed by PamirAI.
