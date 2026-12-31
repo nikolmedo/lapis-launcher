@@ -3,6 +3,7 @@
 Positions and amounts arrive as fractions, so every screen can be drawn mid-motion.
 """
 
+from dataclasses import dataclass
 from math import floor
 
 from . import fx
@@ -20,11 +21,24 @@ _small = Font("LiberationSans-Bold.ttf", 12)
 _text = Font("LiberationSans-Regular.ttf", 12)
 _name = Font("LiberationSans-Bold.ttf", 20)
 _brand = Font("LiberationSans-Bold.ttf", 15)
+_title = Font("LiberationSans-Bold.ttf", 24)
+_row = Font("LiberationSans-Regular.ttf", 17)
+_hint = Font("LiberationSans-Regular.ttf", 14)
+_key = Font("LiberationSans-Bold.ttf", 13)
 
-SERVICES_NAME = "Services"
+
+@dataclass(frozen=True)
+class Card:
+    """A card of the launcher itself, after the apps."""
+    name: str
+    icon: tuple
+
+
+SERVICES_NAME, SETTINGS_NAME = "Services", "Settings"
 MESSAGES = {
     "closed": "Closing", "failed": "That failed. See the log", "no_window": "Running, no screen",
     "unreachable": "Press B to reach this app", "protected": "The system needs this service",
+    "installing": "Updating", "install_failed": "Update failed. See the log",
 }
 
 _FINGERPRINT = """
@@ -53,6 +67,23 @@ _LOCK = """
 _BARS = ((4, 9, 6), (7, 12, 4), (10, 8, 3), (12, 5, 6), (9, 3, 10), (6, 5, 12), (3, 8, 9), (3, 11, 6))
 
 
+def update_rows(state, current, checked):
+    """The settings as (name, value). The first one is the only one that A acts on."""
+    value = {"idle": "Check now", "checking": "Checking…", "current": "Up to date",
+             "ready": f"{state.version} available", "blocked": f"{state.version}, use git pull",
+             "failed": "Could not check", "install_failed": "Update failed"}
+    return [("Software update", value.get(state.status, "Updating…")),
+            ("Installed version", current), ("Last check", checked or "Never")]
+
+
+def update_question(version):
+    return f"Restart to update to {version}?"
+
+
+def close_question(name):
+    return f"Close {name}?"
+
+
 def _header(c, title, right):
     c.text(10, 19, title, _brand)
     c.text(390, 18, right, _small, right=True)
@@ -73,8 +104,8 @@ def _chips(c, x, y, hints):
 
 
 def hints_for(item):
-    """What the buttons do to a card. None is the services card."""
-    if item is None:
+    """What the buttons do to a card."""
+    if isinstance(item, Card):
         return [("A", "View"), ("B", "Switch")]
     if item.state in ("stopped", "failed"):
         return [("A", "Open"), ("B", "Switch")]
@@ -109,10 +140,10 @@ def _pips(c, position, total):
         fx.plate(c, left + n * 10 + 5 - width // 2, 12, width, 3, 1)
 
 
-def carousel(items, services_icon, position, selected, phase=0, arrive=1.0, footer=1.0):
-    """`position` is the card at the center; `arrive` < 1 spreads the cards out."""
+def carousel(items, cards, position, selected, phase=0, arrive=1.0, footer=1.0):
+    """`cards` follow the apps. `position` is the card at the center; `arrive` < 1 spreads the cards out."""
     c = Canvas()
-    entries = [*items, None]
+    entries = [*items, *cards]
     total = len(entries)
     _header(c, "Lapis", f"{sum(i.state == 'running' for i in items)} running")
     _pips(c, position, total)
@@ -121,11 +152,11 @@ def carousel(items, services_icon, position, selected, phase=0, arrive=1.0, foot
     for n in sorted(around, key=lambda n: -abs(n - position)):
         if total < LOOP and not 0 <= n < total:
             continue
-        _card(c, entries[n % total], services_icon, n - position, phase, arrive)
+        _card(c, entries[n % total], n - position, phase, arrive)
     # The name rides with its card and leaves the screen between two of them.
     nearest = round(position)
     item = entries[nearest % total]
-    label = _name.fit(item.name if item else SERVICES_NAME, 380)
+    label = _name.fit(item.name, 380)
     drift = round((nearest - position) * 150)
     c.text(200 - _name.width(label) // 2 + drift, 186, label, _name)
     if footer:
@@ -133,7 +164,7 @@ def carousel(items, services_icon, position, selected, phase=0, arrive=1.0, foot
     return c
 
 
-def _card(c, item, services_icon, offset, phase, arrive):
+def _card(c, item, offset, phase, arrive):
     far, side = abs(offset), 1 if offset > 0 else -1
     focus = max(0.0, 1 - far)
     x = 200 + round(side * (122 * min(far, 1) + 98 * max(0, far - 1)) * (1 + 0.7 * (1 - arrive)))
@@ -145,9 +176,9 @@ def _card(c, item, services_icon, offset, phase, arrive):
     fx.plate(c, left, top, size, size, 18)
     if focus < 1:
         fx.plate(c, left + 2, top + 2, size - 4, size - 4, 16, focus)
-    fx.icon(c, x, _CARD_Y + round(4 * focus), item.icon if item else services_icon,
+    fx.icon(c, x, _CARD_Y + round(4 * focus), item.icon,
             round(size * (0.52 + 0.12 * focus)), not light)
-    if item:
+    if not isinstance(item, Card):
         _badge(c, left + size - 12, top + 7 + round(4 * focus), item.state, phase, light)
 
 
@@ -177,25 +208,59 @@ def services(rows, bar, scroll, selected, footer=1.0):
     return c
 
 
+def _key_hint(c, x, y, key, label):
+    """An outlined key and what it does."""
+    width = max(21, _key.width(key) + 12)
+    fx.plate(c, x, y, width, 21, 6)
+    fx.plate(c, x + 1, y + 1, width - 2, 19, 5, 0)
+    c.text(x + (width - _key.width(key)) // 2, y + 15, key, _key)
+    c.text(x + width + 7, y + 15, label, _hint)
+
+
+def settings(rows, bar, selected, action, footer=1.0):
+    """`bar` is a row number, fractional while it moves. `action` is what A does, if anything."""
+    c = Canvas()
+    for n, knob in enumerate((7, 14, 9)):
+        y = 20 + n * 8
+        c.rect(16, y, 21, 1)
+        fx.plate(c, 13 + knob, y - 2, 6, 5, 2)
+    c.text(44, 37, SETTINGS_NAME, _title)
+    c.text(382, 34, f"{selected + 1} / {len(rows)}", _hint, right=True)
+    c.rect(16, 47, 368, 1)
+    for n, (name, value) in enumerate(rows):
+        c.text(22, 71 + n * 32, name, _row)
+        c.text(375, 71 + n * 32, _row.fit(value, 200), _row, right=True)
+    fx.invert(c, 10, 51 + round(bar * 32), 380, 29, 8)
+    c.rect(16, 179, 368, 1)
+    if footer:
+        y = 188 + round(50 * (1 - footer))
+        if action:
+            _key_hint(c, 16, y, "A", action)
+        c.text(200 - _hint.width("↑ ↓ Select") // 2, y + 15, "↑ ↓ Select", _hint)
+        _key_hint(c, 384 - 28 - _hint.width("Back"), y, "B", "Back")
+    return c
+
+
 def toast(c, message, amount):
     width = _small.width(message) + 28
     fx.plate(c, 200 - width // 2, _FOOT_Y - 2 + round(44 * (1 - amount)), width, 20, 10)
     c.text(200 - width // 2 + 14, _FOOT_Y + 12 + round(44 * (1 - amount)), message, _small, ink=False)
 
 
-def sheet(c, name, amount):
-    """Ask before closing, on a sheet that rises over the dimmed screen."""
+def sheet(c, question, yes, no, amount):
+    """Ask before acting, on a sheet that rises over the dimmed screen."""
     fx.dim(c, 0.75 * amount)
     y = 98 + round(145 * (1 - amount))
     fx.plate(c, 20, y, 360, 160, 20)
     fx.plate(c, 22, y + 2, 356, 160, 18, 0)
-    label = _name.fit(f"Close {name}?", 320)
+    label = _name.fit(question, 336)
     c.text(200 - _name.width(label) // 2, y + 44, label, _name)
     fx.plate(c, 60, y + 66, 134, 32, 16)
-    c.text(127 - _small.width("A   Close") // 2, y + 86, "A   Close", _small, ink=False)
+    yes, no = f"A   {yes}", f"B   {no}"
+    c.text(127 - _small.width(yes) // 2, y + 86, yes, _small, ink=False)
     fx.plate(c, 206, y + 66, 134, 32, 16)
     fx.plate(c, 208, y + 68, 130, 28, 14, 0)
-    c.text(273 - _small.width("B   Cancel") // 2, y + 86, "B   Cancel", _small)
+    c.text(273 - _small.width(no) // 2, y + 86, no, _small)
 
 
 def opening(c, name, picture, amount, phase):

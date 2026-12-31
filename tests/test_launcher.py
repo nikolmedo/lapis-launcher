@@ -142,7 +142,7 @@ class Navigation(unittest.TestCase):
 
     def test_long_carousel_is_endless(self):
         self.press("left")
-        self.assertEqual(self.launcher.selected, 5)
+        self.assertEqual(self.launcher.selected, 6)
         self.press("right", "right")
         self.assertEqual(self.launcher.selected, 1)
 
@@ -150,8 +150,8 @@ class Navigation(unittest.TestCase):
         self.fill(1)
         self.press("left")
         self.assertEqual(self.launcher.selected, 0)
-        self.press("right", "right")
-        self.assertEqual(self.launcher.selected, 1)
+        self.press("right", "right", "right")
+        self.assertEqual(self.launcher.selected, 2)
 
     def test_selection_follows_its_app_when_the_list_changes(self):
         self.press("right", "right")
@@ -201,7 +201,7 @@ class Navigation(unittest.TestCase):
                 self.fill(count)
                 self.launcher.arrive()
                 for name in ("right", "left", "left", "button", "b", "down", "down", "button",
-                             "b", "b", "right", "a"):
+                             "b", "b", "up", "down", "b", "right", "a"):
                     self.launcher.handle(name)
                     play()
         self.launcher.show([], [])

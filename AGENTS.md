@@ -26,6 +26,7 @@ There is no build step, linter or package to install.
 | `lapis_launcher/__main__.py` | Arguments, main loop, state, input and motion (`Launcher`), when to return to the front (`Watcher`) |
 | `lapis_launcher/apps.py` | Reads and validates manifests |
 | `lapis_launcher/system.py` | Services and windows: list, open, switch, close |
+| `lapis_launcher/updates.py` | Finds, downloads and installs releases (`Updater`) |
 | `lapis_launcher/ui.py` | Screen layout and all on-screen text |
 | `lapis_launcher/fx.py` | Easing (`Tween`), dithered shapes, slides, scaled icons |
 | `lapis_launcher/icons.py` | Loads and smooths system, PNG and text icons |
@@ -33,6 +34,7 @@ There is no build step, linter or package to install.
 | `lapis_launcher/draw.py` | 1-bit canvas, FreeType text, PNG output |
 | `apps/`, `examples/` | Manifests kept here; a complete sample app |
 | `skills/lapis-app/` | App guide, also a Claude Code skill |
+| `.github/workflows/` | Tests on every push; a release for every version tag |
 | `tools/screenshots.py` | Plays the real launcher with made-up data and saves the README images |
 
 `Launcher.refresh()` reads manifests, units and windows in a background thread and `show()`
@@ -61,6 +63,23 @@ and knows nothing about time.
   stop the unit only if the window belongs to its main process.
 - A broken manifest is logged and skipped. It never hides the other apps.
 - The launcher returns when the app on display ends, but not when the user chose Home.
+
+- An update is installed only after the user accepts, and never over local changes, local
+  commits or another branch. A release that does not start is undone.
+- `Updater` works in its own thread and only publishes `state`. A hidden launcher keeps
+  checking but asks once it is back on display.
+
+## Releasing
+
+1. Set `__version__` in `lapis_launcher/__init__.py` (`X.Y.Z`), commit it and push `main`.
+2. `git tag vX.Y.Z && git push origin vX.Y.Z`
+
+The workflow runs the tests, checks that the tag matches `__version__` and is on `main`, and
+publishes the release. Every launcher will offer it, so never move a published tag or rewrite
+`main`. Updates do not touch the user's copy of `lapis-launcher.service`.
+
+Off the device, `tests/__init__.py` provides blank system icons. Add there any new icon name
+that the tests load.
 
 ## Pitfalls
 

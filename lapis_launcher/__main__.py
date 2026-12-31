@@ -8,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from gi.repository import GLib
 
-from . import apps, fx, icons, system, ui
+from . import __version__, apps, fx, icons, system, ui, updates
 from .draw import write_png
 from .fx import Tween
 from .window import HOME, Window
@@ -20,6 +20,7 @@ BOOT_GRACE = 60.0   # how long the launcher claims the screen after a boot
 LOOP_STEP = 0.14     # seconds per frame of the looping details
 LIVELY = 20.0       # they stop this long after the last input, to save power
 CLICK_NOISE = 0.4   # a click on the sensor also reads as a swipe
+OFFER_IDLE = 1.5    # an update waits for this pause in the input, so A is never a surprise
 
 
 class Watcher:
@@ -62,12 +63,17 @@ class Launcher:
         self.items, self.services = [], []
         self.selected = 0
         self.service = None  # selected row while the service list is open
-        self.asking = None   # item or service waiting for confirmation
+        self.setting = None  # selected row while the settings are open
+        self.asking = None   # item, service or update waiting for confirmation
         self.message, self._message_until = "", 0.0
         self.opening, self._opening_until = None, 0.0
         self._fast_until = self._read_at = self._ignore_swipes = 0.0
         self._errors = None
-        self._services_icon = icons.load("list")
+        self._cards = (ui.Card(ui.SERVICES_NAME, icons.load("list")),
+                       ui.Card(ui.SETTINGS_NAME, icons.load("settings")))
+        self.updates = updates.Updater()
+        self._update, self._offer = self.updates.state, False
+        self._input_at = 0.0
         self._pool, self._job = ThreadPoolExecutor(1), None
         self._cache, self._lively_until = {}, 0.0
         # What moves: carousel, list highlight and scroll, and how far in each layer is.
@@ -76,7 +82,8 @@ class Launcher:
         self._zoom, self._arrive = Tween(), Tween(1.0)
         self._tweens = (self._position, self._bar, self._scroll, self._page, self._sheet,
                         self._toast, self._zoom, self._arrive)
-        self._sheet_name = self._shown_message = ""
+        self._sheet_text, self._shown_message = ("", "", ""), ""
+        self._shows_settings = False  # which page `_page` brings in
 
     # Reading the system
 
@@ -112,15 +119,15 @@ class Launcher:
             return
         self._cache.clear()
         first = not self.items
-        on_services = self.selected == len(self.items) and not first
-        key = None if on_services or first else self.items[self.selected].key
+        card = -1 if first else self.selected - len(self.items)  # one of ours, not an app
+        key = None if card >= 0 or first else self.items[self.selected].key
         unit = self.services[self.service].unit if self.service is not None and self.services else None
         count = len(self.items)
         self.items, self.services = items, services
         keys = [i.key for i in items]
         before = self.selected
-        if on_services:
-            self.selected = len(keys)
+        if card >= 0:
+            self.selected = len(keys) + card
         else:
             self.selected = keys.index(key) if key in keys else min(self.selected, len(keys))
         if len(items) != count or self.selected != before:
@@ -131,6 +138,33 @@ class Launcher:
                 else max(0, min(self.service, len(units) - 1))
             self._bar.jump(self.service)
             self._scroll.jump(self._scroll_target())
+
+    # Updates
+
+    def poll_updates(self, visible=True):
+        """Check on schedule, even behind another app, but only ask while on display."""
+        now = self._clock()
+        if not self.asking:
+            self.updates.tick()
+        state = self.updates.state
+        if state is not self._update:
+            self._update, self._offer = state, state.status == "ready"
+            self._cache.clear()
+            if state.status == "install_failed":
+                self._notify("install_failed")
+        if visible and self._offer and not (self.opening or self.asking or self.message
+                                            or self.moving(now)
+                                            or now < self._input_at + OFFER_IDLE):
+            self._ask_update()
+
+    def _ask_update(self):
+        self._offer = False
+        self._ask(self._update, ui.update_question(self._update.version), "Restart", "Later")
+
+    def _setting_rows(self):
+        checked = self.updates.checked
+        return ui.update_rows(self._update, self.updates.current,
+                              checked and time.strftime("%b %-d, %H:%M", time.localtime(checked)))
 
     # Motion
 
@@ -176,34 +210,44 @@ class Launcher:
             self.opening, self._opening_until = self.items[self.selected], now + 2.5
             self._zoom.to(1.0, now, 0.3)
         else:
-            self.message, self._message_until = ui.MESSAGES[result], now + 2
-            self._toast.to(1.0, now, 0.25)
+            self._notify(result)
 
-    def _ask(self, target, name):
-        self.asking, self._sheet_name = target, name
+    def _notify(self, message):
+        now = self._clock()
+        self.message, self._message_until = ui.MESSAGES[message], now + 2
+        self._toast.to(1.0, now, 0.25)
+
+    def _ask(self, target, question, yes="Close", no="Cancel"):
+        self.asking, self._sheet_text = target, (question, yes, no)
         self._sheet.to(1.0, self._clock(), 0.28)
 
     def handle(self, name):
         now = self._clock()
         self._cache.clear()
         self._lively_until = now + LIVELY
+        self._input_at = now
         if name == "button":
             self._ignore_swipes = now + CLICK_NOISE
         elif name in ("up", "down", "left", "right") and now < self._ignore_swipes:
             return
-        if self.opening:
+        if self.opening or self.updates.state.status in ("installing", "installed"):
             return
         if self.asking:
             if name not in ("a", "b"):
                 return
             target, self.asking = self.asking, None
-            if name == "a":
+            if name == "a" and isinstance(target, updates.State):
+                self.updates.install()
+                self._notify("installing")
+            elif name == "a":
                 done = system.close_service(target.unit) if isinstance(target, system.Service) \
                     else system.close_item(target)
                 self._say("closed" if done else "failed")
             self._sheet.to(0.0, self._clock(), 0.2)
         elif self.service is not None:
             self._handle_services(name)
+        elif self.setting is not None:
+            self._handle_settings(name)
         else:
             self._handle_cards(name)
 
@@ -211,7 +255,7 @@ class Launcher:
         now = self._clock()
         item = self.items[self.selected] if self.selected < len(self.items) else None
         if name in ("left", "right"):
-            total = len(self.items) + 1
+            total = len(self.items) + len(self._cards)
             target = round(self._position.target) + (1 if name == "right" else -1)
             if total >= ui.LOOP or 0 <= target < total:
                 self.selected = target % total
@@ -220,15 +264,21 @@ class Launcher:
                 edge = self._position.target
                 self._position.jump(edge + (target - edge) * 0.18)
                 self._position.to(edge, now, 0.25)
-        elif name == "down" or name == "a" and item is None:
+        elif name == "down" or name == "a" and self.selected == len(self.items):
+            self._shows_settings = False
             self.service = 0
             self._bar.jump(0)
             self._scroll.jump(0)
             self._page.to(1.0, now, 0.32)
+        elif name == "up" or name == "a" and item is None:
+            self._shows_settings = True
+            self.setting = 0
+            self._bar.jump(0)
+            self._page.to(1.0, now, 0.32)
         elif name == "a":
             self._say(system.open_item(item))
         elif name == "button" and item and item.state in ("running", "starting"):
-            self._ask(item, item.name)
+            self._ask(item, ui.close_question(item.name))
 
     def _handle_services(self, name):
         now = self._clock()
@@ -243,13 +293,29 @@ class Launcher:
         elif name == "button" and self.services:
             service = self.services[self.service]
             if service.closable:
-                self._ask(service, service.unit.removesuffix(".service"))
+                self._ask(service, ui.close_question(service.unit.removesuffix(".service")))
             else:
                 self._say("protected")
 
+    def _handle_settings(self, name):
+        now = self._clock()
+        if name in ("b", "left"):
+            self.setting = None
+            self._page.to(0.0, now, 0.28)
+        elif name in ("up", "down"):
+            step = 1 if name == "down" else -1
+            self.setting = max(0, min(self.setting + step, len(self._setting_rows()) - 1))
+            self._bar.to(self.setting, now, 0.18)
+        elif name == "a" and self.setting == 0:
+            self.poll_updates(visible=False)  # act on what is on the screen now
+            if self._update.status == "ready":
+                self._ask_update()
+            else:
+                self.updates.check()
+
     @property
     def handles_back(self):
-        return self.asking is not None or self.service is not None
+        return any(open_ is not None for open_ in (self.asking, self.service, self.setting))
 
     # Drawing
 
@@ -271,9 +337,13 @@ class Launcher:
         page, toast = self._page.at(now), self._toast.at(now)
         c = other = None
         if page < 1:
-            c = ui.carousel(self.items, self._services_icon, self._position.at(now), self.selected,
+            c = ui.carousel(self.items, self._cards, self._position.at(now), self.selected,
                             phase, self._arrive.at(now), 1 - toast)
-        if page > 0:
+        if page > 0 and self._shows_settings:
+            action = None if self.setting else "Update" if self._update.status == "ready" else "Check"
+            other = ui.settings(self._setting_rows(), self._bar.at(now), self.setting or 0,
+                                action, 1 - toast)
+        elif page > 0:
             other = ui.services(self.services, self._bar.at(now), self._scroll.at(now),
                                 self.service or 0, 1 - toast)
         if c and other:
@@ -283,7 +353,7 @@ class Launcher:
             self._shown_message = self.message or self._shown_message
             ui.toast(c, self._shown_message, toast)
         if self._sheet.at(now) > 0:
-            ui.sheet(c, self._sheet_name, self._sheet.at(now))
+            ui.sheet(c, *self._sheet_text, self._sheet.at(now))
         if self.opening:
             ui.opening(c, self.opening.name, self.opening.icon, self._zoom.at(now), phase)
         return c.to_wire(dark=True)
@@ -301,6 +371,7 @@ def run():
         inputs = window.wait(launcher.pause(time.monotonic()) if window.visible else WATCH)
         if not window.visible:
             shown = None
+            launcher.poll_updates(visible=False)
             if window.path:
                 try:
                     _, mode, target, *_ = window.call("GetPresentationState")
@@ -318,6 +389,9 @@ def run():
             launcher.handle(name)
             answer = True
         launcher.refresh()
+        launcher.poll_updates()
+        if launcher.updates.state.status == "installed":
+            updates.restart()
         if window.ready:
             wire = launcher.frame()
             # Every input gets a frame, or the system stops sending them.
@@ -329,6 +403,7 @@ def main():
     parser = argparse.ArgumentParser(prog="lapis_launcher", description=__doc__)
     parser.add_argument("--check", action="store_true", help="validate the app manifests and exit")
     parser.add_argument("--snapshot", metavar="PNG", help="save the current screen and exit")
+    parser.add_argument("--version", action="version", version=__version__)
     args = parser.parse_args()
     if args.check:
         found, errors = apps.load_all()

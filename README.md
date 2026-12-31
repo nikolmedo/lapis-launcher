@@ -21,6 +21,7 @@ that on the device itself:
 - **See everything that runs.** Every user and system service in one list.
 - **Hard to break things.** Closing always asks first, and services the device depends
   on are locked.
+- **Keeps itself up to date.** It finds new releases and asks before restarting into them.
 - **Nothing to install.** Plain Python that runs on the stock device image.
 
 ## Screens
@@ -28,6 +29,10 @@ that on the device itself:
 | Your apps | Every service | Asks before closing |
 |---|---|---|
 | ![App cards with icons](docs/cards.png) | ![List of services](docs/services.png) | ![Close confirmation](docs/confirm.png) |
+
+| Settings | Asks before updating |
+|---|---|
+| ![Settings with an update available](docs/settings.png) | ![Update confirmation](docs/update.png) |
 
 The images show sample apps and services, drawn by the real interface.
 
@@ -47,6 +52,20 @@ systemctl --user enable --now lapis-launcher
 
 To start at boot without anyone logging in, the user needs lingering:
 `loginctl enable-linger`.
+
+## Updates
+
+The launcher looks for a new [release](https://github.com/nikolmedo/lapis-launcher/releases)
+when it starts and once a day after that. It downloads it in the background and asks to
+restart. Press A to restart into the new version, or B to be asked again the next day.
+
+To check at any time, swipe up to open Settings and press A on **Software update**.
+
+If you changed the launcher's code or are on another branch, it never touches your work: Settings
+shows `use git pull` instead. A version that cannot start is undone.
+
+Version 1.0.0 is the first one that can update itself. From an older copy, run `git pull` and
+`systemctl --user restart lapis-launcher` once.
 
 ## Add your app
 
@@ -86,13 +105,13 @@ ln -s ~/git/LapisLauncher/examples/hello/hello.toml ~/.config/lapis-launcher/app
 
 ## Controls
 
-| Input | Apps | Services |
-|---|---|---|
-| Swipe left or right | Previous or next app | Left: back |
-| Swipe up or down | Down: all services | Move |
-| A | Open the app, or go to it | |
-| Fingerprint button | Close | Close |
-| B | System app switcher | Back |
+| Input | Apps | Services | Settings |
+|---|---|---|---|
+| Swipe left or right | Previous or next app | Left: back | Left: back |
+| Swipe up or down | Up: settings. Down: all services | Move | Move |
+| A | Open the app, or go to it | | Check for updates, or update |
+| Fingerprint button | Close | Close | |
+| B | System app switcher | Back | Back |
 
 Moving bars mark a running app. With five or more cards the row is endless. To return from an app, press B and pick the launcher. If
 the app uses B itself, press it twice.

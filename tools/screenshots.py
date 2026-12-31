@@ -1,10 +1,11 @@
 """Render the README images from made-up data: python3 -m tools.screenshots"""
 
 import struct
+import time
 import zlib
 from pathlib import Path
 
-from lapis_launcher import apps, icons, system
+from lapis_launcher import apps, icons, system, updates
 from lapis_launcher.__main__ import Launcher
 from lapis_launcher.draw import HEIGHT, WIDTH, Canvas, Font, write_png
 
@@ -72,6 +73,8 @@ class Demo:
         self.launcher = Launcher(None, clock=lambda: self.now)
         self.launcher.show(items(), [system.Service(f"{name}.service", text, closable)
                                      for name, text, closable in SERVICES])
+        self.launcher.updates = updates.Updater("1.0.0")
+        self.launcher.updates.tick = lambda: None  # never the network
         self.frames = []
 
     def add(self, wire, milliseconds):
@@ -114,6 +117,14 @@ def main():
     demo.play("left", 0.25)
     demo.play("left", 0.8)
     write_apng(DOCS / "demo.png", demo.frames)
+    demo.play("up", 0.8)
+    demo.launcher.updates.checked = time.mktime((2026, 1, 1, 12, 0, 0, 0, 0, -1))
+    demo.launcher.updates.state = updates.State("ready", "1.1.0")
+    demo.launcher.poll_updates(visible=False)
+    demo.play(None, 0.1)
+    demo.save("settings")
+    demo.play("a", 0.8)
+    demo.save("update")
 
 
 if __name__ == "__main__":
